@@ -7,7 +7,7 @@ Vaga automation é uma API para ajudar candidatos a compreender vagas de emprego
 O fluxo principal é:
 
 ```text
-n8n ou outro cliente
+n8n
         ↓
 FastAPI — POST /analisar-vaga
         ↓
@@ -15,14 +15,43 @@ Pré-processamento do texto
         ↓
 Gemini — interpretação da vaga
         ↓
-Validação com Pydantic
+Extração e normalização do JSON
         ↓
-Resposta JSON
+Pydantic — validação da estrutura
+        ↓
+FastAPI — resposta JSON
+        ↓
+n8n
 ```
 
 O pré-processador faz uma limpeza técnica do texto antes de enviá-lo ao modelo. Ele normaliza quebras de linha e Unicode, reduz espaços em excesso, trata HTML simples e decodifica entidades HTML. Procura preservar o conteúdo relevante, incluindo links, emojis, datas, valores e listas; não classifica nem interpreta a vaga.
 
-O Gemini é responsável pela análise. O resultado é convertido de JSON e validado com os modelos Pydantic antes de ser devolvido pela API. A integração também tenta modelos alternativos em caso de falhas de API.
+O Gemini é responsável pela interpretação da vaga com base no prompt de análise estruturado em `app/prompts/vacancy_prompt.py`. As instruções reforçam a fidelidade ao anúncio, a separação entre dados divulgados e recomendações da IA, a classificação correta dos requisitos e a identificação fundamentada das atividades.
+
+Antes da validação, o serviço:
+
+1. Extrai o objeto JSON da resposta, mesmo que ele esteja envolvido por um bloco Markdown.
+2. Normaliza seções e campos ausentes.
+3. Preenche campos ausentes com `null` ou listas vazias conforme o esquema.
+4. Valida o resultado com `VacancyAnalysis` e seus modelos Pydantic.
+5. Retorna o modelo efetivamente utilizado e a análise serializada.
+
+A integração tenta o modelo principal configurado e modelos alternativos em caso de falhas de API. Quando o status é temporário (`429`, `500`, `502`, `503` ou `504`), cada modelo recebe novas tentativas com espera incremental.
+
+## Validação do fluxo
+
+O encadeamento abaixo foi implementado e coberto por testes automatizados:
+
+- A entrada é recebida pelo endpoint `POST /analisar-vaga`.
+- O texto é pré-processado antes de ser enviado ao Gemini.
+- O prompt inclui instruções de fidelidade e uma estrutura JSON fixa.
+- O JSON enviado pelo modelo pode ser extraído de texto ou bloco ` ```json ``` `.
+- Respostas incompletas são normalizadas sem inventar dados.
+- O resultado é validado pelos modelos Pydantic definidos no projeto.
+- O endpoint retorna o modelo utilizado e a análise estruturada.
+- Falhas no processamento encerram com HTTP `502`.
+
+Os testes atuais também confirmam a preservação de Unicode, emojis, links, datas, valores e listas; a normalização de HTML e quebras de linha; a extração de JSON; a normalização de respostas incompletas; e o uso do texto pré-processado no prompt enviado ao Gemini.
 
 ## O que a análise pode retornar
 
@@ -88,7 +117,7 @@ Edite `.env` e informe sua chave:
 
 ```dotenv
 GEMINI_API_KEY=sua_chave_do_gemini
-GEMINI_MODEL=gemini-3.8-flash
+GEMINI_MODEL=gemini-3.5-flash
 ```
 
 `GEMINI_MODEL` é opcional; se não for definido, o serviço usa `gemini-3.5-flash-lite` como modelo principal. A chave é necessária para iniciar a integração com o Gemini. Não publique nem versione o arquivo `.env`.
@@ -159,14 +188,44 @@ Os testes cobrem normalização de espaços e quebras de linha, Unicode/HTML, li
 
 ## Integração com n8n
 
-O n8n pode chamar `POST /analisar-vaga`, enviando a descrição no campo `descricao_vaga`. O pré-processamento e a análise são internos à API; o formato de entrada e a estrutura da resposta permanecem definidos pelo backend.
+O n8n pode utilizar um nó **HTTP Request** para concluir o fluxo:
+
+```text
+n8n → POST /analisar-vaga → FastAPI → Pré-processamento → Gemini
+→ Pydantic → JSON validado → n8n
+```
+
+Configuração recomendada do nó:
+
+- Método: `POST`
+- URL da API: `http://127.0.0.1:8000/analisar-vaga` quando n8n e API executam no mesmo ambiente.
+- Content type: `JSON`
+- Corpo da requisição:
+
+```json
+{
+  "descricao_vaga": "Cole aqui a descrição completa da vaga"
+}
+```
+
+Se o n8n estiver em Docker e a API estiver no Windows host, ajuste a URL conforme a rede do ambiente Docker (por exemplo, `http://host.docker.internal:8000/analisar-vaga`).
+
+A resposta pode ser consumida diretamente pelo n8n a partir dos campos `modelo_utilizado` e `analise`. O payload de entrada contém somente `descricao_vaga`; limpeza, chamada ao Gemini, normalização e validação Pydantic permanecem internos à API.
+
+Exemplo de acesso no n8n:
+
+```text
+{{$json["modelo_utilizado"]}}
+{{$json["analise"]["identificacao"]["cargo"]}}
+{{$json["analise"]["elegibilidade"]["requisitos_obrigatorios"]}}
+```
+
+Uma descrição deve possuir pelo menos 20 caracteres. Para falhas da API, o n8n deve tratar o retorno HTTP `502` como falha na etapa de processamento.
 
 ## 🚧 Em andamento
 
-- Automação do fluxo com n8n.
-- Testes e validação da integração.
-- Documentação do projeto.
-- Organização das evidências.
-- Preparação dos materiais de entrega.
+- Preparação das evidências executáveis do fluxo completo com n8n.
+- Validação dos cenários finais em ambiente integrado.
+- Organização dos materiais de entrega.
 
-> Em breve, novas atualizações, evidências e materiais de entrega serão lançados.
+> O contrato entre n8n e a API já está definido e validado no backend; a configuração visual e o teste final do workflow n8n dependem do ambiente onde ele será executado.
