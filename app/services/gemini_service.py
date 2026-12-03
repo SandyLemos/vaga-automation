@@ -170,7 +170,16 @@ def gerar_com_resiliencia(prompt: str, max_tentativas: int = 2):
 
 
 def analisar_vaga(descricao_vaga: str):
+    print("\n--- DEBUG DA ENTRADA ---")
+    print("Tipo recebido:", type(descricao_vaga))
+    print("Tamanho original:", len(descricao_vaga))
+    print("Texto original:", repr(descricao_vaga[:500]))
+
     descricao_preprocessada = preprocessar_texto(descricao_vaga)
+
+    print("\n--- DEBUG DO PRÉ-PROCESSAMENTO ---")
+    print("Tamanho após limpeza:", len(descricao_preprocessada))
+    print("Texto processado:", repr(descricao_preprocessada[:1000]))
 
     prompt_completo = f"""
     {SYSTEM_INSTRUCTION}
@@ -187,6 +196,10 @@ def analisar_vaga(descricao_vaga: str):
     modelo_usado, response = gerar_com_resiliencia(prompt_completo)
 
     resultado = response.output_text
+
+    print("\n--- DEBUG DA RESPOSTA GEMINI ---")
+    print("Tamanho da resposta:", len(resultado) if resultado else 0)
+    print("Resposta recebida:", repr(resultado[:2000]) if resultado else None)
 
     if not resultado:
         raise ValueError("O Gemini não retornou conteúdo textual.")
